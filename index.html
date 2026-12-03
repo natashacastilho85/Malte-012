@@ -75,14 +75,14 @@ const cloudStatus=m=>{$('cloudStatus').textContent=m};
 function cloudGate(show){document.body.classList.toggle('cloud-ready',!show);$('cloudGate').hidden=!show;$('cloudBar').hidden=show}
 function cloudLock(lock){document.querySelector('main').inert=lock;document.querySelector('nav').inert=lock;}
 function cloudSnapshot(){return JSON.stringify(state)}
-async function cloudRead(){const {data,error}=await cloudClient.from('malte_state').select('data,revision').eq('user_id',cloudUser.id).maybeSingle();if(error)throw error;return data}
+async function cloudRead(){const {data,error}=await cloudClient.from('malte_state').select('data,revision').eq('user_id',cloudUser.id).maybeSingle();if(error)throw Error('Banco de dados: '+error.message);if(data===null&&cloudRevision!==null)throw Error('O registro online não foi retornado. A cópia atual foi preservada.');return data}
 function cloudJournalKey(){return 'malte012-pending-v2:'+cloudUser.id}
 function cloudPersist(){try{localStorage.setItem(cloudJournalKey(),JSON.stringify({revision:cloudRevision,data:state}));return true}catch(e){return false}}
 function cloudClearJournal(){try{localStorage.removeItem(cloudJournalKey())}catch(e){}}
 function cloudLegacy(){try{const x=JSON.parse(localStorage.getItem(KEY)||'null');return x&&Array.isArray(x.ingredients)&&Array.isArray(x.products)&&Array.isArray(x.fixed)&&x.config?x:null}catch(e){return null}}
 function cloudLegacyButton(){const x=cloudLegacy();$('cloudLegacyBtn').hidden=!(cloudRevision===null&&x&&(x.purchases?.length||x.ingredients.length||x.products.length||x.fixed.length||x.sales?.length||x.kegs?.length))}
 async function cloudImportLegacy(){if(cloudSending||cloudLoading||cloudPending||cloudRevision!==null)return;const x=cloudLegacy();if(!x)return alert('Não há dados antigos neste navegador.');if(!confirm('Enviar '+(x.purchases?.length||0)+' compra(s) e '+x.ingredients.length+' insumo(s) antigos deste aparelho para o banco online?'))return;state=x;extend();commit();await cloudFlush();cloudLegacyButton()}
-async function cloudOpen(user){cloudUser=user;cloudGate(true);cloudMsg('Carregando dados online…');const row=await cloudRead();state=row?row.data:defaults();cloudRevision=row?row.revision:null;extend();cloudLast=cloudSnapshot();cloudPending=false;cloudBlocked=false;
+async function cloudOpen(user){cloudUser=user;cloudRevision=null;cloudGate(true);cloudMsg('Carregando dados online…');const row=await cloudRead();state=row?row.data:defaults();cloudRevision=row?row.revision:null;extend();cloudLast=cloudSnapshot();cloudPending=false;cloudBlocked=false;
 let journal=null;try{journal=JSON.parse(localStorage.getItem(cloudJournalKey())||'null')}catch(e){}
 if(journal?.data&&JSON.stringify(journal.data)===cloudLast){cloudClearJournal();journal=null}
 if(journal?.data&&confirm('Há alterações não confirmadas neste aparelho. Deseja recuperar os dados para tentar sincronizar ou exportar um backup?')){state=journal.data;extend();cloudPending=true;cloudBlocked=journal.revision!==cloudRevision}
@@ -101,8 +101,10 @@ if(auto&&(draft.length||editing!==null||document.activeElement?.matches('input,s
 if(!auto&&!cloudBlocked&&(draft.length||editing!==null)&&!confirm('Atualizar descartando a edição em andamento?'))return;
 cloudLoading=true;if(!auto){$('cloudRefreshBtn').disabled=true;cloudLock(true);cloudStatus('Consultando banco de dados…')}
 try{
-const {data:session,error:authError}=await cloudClient.auth.getUser();if(authError||!session?.user)throw Error('Sessão inválida ou expirada. Clique em Sair e entre novamente.');
-if(session.user.id!==cloudUser.id)throw Error('Conta alterada. Saia e entre novamente.');
+const {data:sessionData,error:authError}=await cloudClient.auth.getSession();
+if(authError)throw Error('Autenticação: '+authError.message);
+const current=sessionData?.session;if(!current?.access_token||!current?.user)throw Error('Sessão ausente. Saia e entre novamente.');
+if(current.user.id!==cloudUser.id)throw Error('Conta alterada. Saia e entre novamente.');
 const row=await cloudRead();if(cloudPending&&!cloudBlocked)return;
 const changed=cloudBlocked||(row?.revision??null)!==cloudRevision;
 if(changed||!auto){state=row?row.data:defaults();cloudRevision=row?row.revision:null;cloudBlocked=false;cloudPending=false;cloudClearJournal();editing=null;opened.clear();resetPurchaseDraft();extend();renderAll();cloudLast=cloudSnapshot();cloudLegacyButton()}
