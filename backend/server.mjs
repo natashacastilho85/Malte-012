@@ -1,5 +1,4 @@
 import http from 'node:http';
-import {timingSafeEqual} from 'node:crypto';
 const origin='https://natashacastilho85.github.io';
 const attempts=new Map();
 function valid(k){if(!/^\d{44}$/.test(k)||k.slice(20,22)!=='55')return false;let sum=0;for(let i=42,w=2;i>=0;i--,w=w===9?2:w+1)sum+=Number(k[i])*w;return Number(k[43])===(11-sum%11>=10?0:11-sum%11)}
@@ -10,8 +9,9 @@ if(req.method==='GET'&&req.url==='/')return reply(200,{status:'online',app:'Malt
 if(req.headers.origin!==origin)return reply(403,{erro:'Origem não permitida'});
 if(req.method==='OPTIONS'){res.writeHead(204,h);return res.end()}
 if(req.method!=='POST'||req.url!=='/consulta')return reply(404,{erro:'Rota inválida'});
-const secret=process.env.MALTE_TOKEN||'', supplied=(req.headers.authorization||'').replace(/^Bearer /,'');
-if(!secret||Buffer.byteLength(secret)!==Buffer.byteLength(supplied)||!timingSafeEqual(Buffer.from(secret),Buffer.from(supplied)))return reply(401,{erro:'Código de acesso necessário'});
+const supplied=(req.headers.authorization||'').match(/^Bearer ([^\s]+)$/i)?.[1];
+if(!supplied||supplied.length>8192)return reply(401,{erro:'Entre no aplicativo para consultar notas.'});
+try{const auth=await fetch('https://bgrcdlqygrqhcpcuddbw.supabase.co/auth/v1/user',{headers:{apikey:'sb_publishable_cC0B3hDTzs8PViBlVwU0_g_z5k9yMCd',Authorization:'Bearer '+supplied},signal:AbortSignal.timeout(12000)});if(!auth.ok)return reply(401,{erro:'Sessão inválida. Entre novamente no aplicativo.'});const user=await auth.json();if(user.id!=='1f7addc3-8555-46dc-ae85-77d773a134a3'||!user.email_confirmed_at)return reply(403,{erro:'Conta sem autorização para consulta fiscal.'});}catch{return reply(503,{erro:'Não foi possível validar a sessão. Tente novamente.'})}
 const now=Date.now();for(const [k,v] of attempts)if(now-v.start>60000)attempts.delete(k);const ip=req.socket.remoteAddress||'unknown',a=attempts.get(ip)||{start:now,n:0};if(++a.n>10)return reply(429,{erro:'Limite temporário de consultas'});attempts.set(ip,a);
 try{let body='';for await(const chunk of req){body+=chunk;if(body.length>2048)return reply(413,{erro:'Pedido muito grande'})}const {chave}=JSON.parse(body);if(!valid(chave))return reply(400,{erro:'Chave NF-e inválida ou modelo não suportado'});
 const upstream=await fetch('https://consultadanfe.com/api/v1/consulta',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify({chave,format:'json'}),signal:AbortSignal.timeout(45000)});
